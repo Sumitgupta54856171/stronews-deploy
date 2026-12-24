@@ -1,0 +1,75 @@
+x-narration-client: &narration-client
+  MONGODB_URI: ${MONGODB_URI:?Set MONGODB_URI in the production env file}
+  TTS_SERVICE_URL: http://narration:8017
+  TTS_SERVICE_TOKEN: ${TTS_SERVICE_TOKEN:?Set a shared TTS_SERVICE_TOKEN}
+  TTS_ENABLE_HINGLISH: "1"
+
+x-web-image: &web-image ${STRONEWS_WEB_IMAGE:-ghcr.io/sumitgupta54856171/stronews-web:latest}
+x-narration-image: &narration-image ${STRONEWS_NARRATION_IMAGE:-ghcr.io/sumitgupta54856171/stronews-narration:latest}
+
+services:
+  web:
+    image: *web-image
+    init: true
+    restart: unless-stopped
+    environment:
+      <<: *narration-client
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET to at least 32 bytes}
+      AUTH_URL: ${AUTH_URL:-https://stronews.cv}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      NEWS_AI_MODEL: ${NEWS_AI_MODEL:-}
+      VERCEL_KEY: ${VERCEL_KEY:-}
+      AI_GATEWAY_API_KEY: ${AI_GATEWAY_API_KEY:-}
+      NATIVE_AD_ROTATION_PROVIDERS: ${NATIVE_AD_ROTATION_PROVIDERS-adsterra,mondiad,adstork}
+    ports:
+      - "${STRONEWS_BIND_IP:-127.0.0.1}:${STRONEWS_PORT:-3004}:3004"
+    depends_on:
+      narration:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3004/robots.txt', {signal: AbortSignal.timeout(5000)}).then(r => {if (!r.ok) process.exit(1)}).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 15s
+
+  publication:
+    image: *web-image
+    init: true
+    restart: unless-stopped
+    command: ["node", "deploy/publish-with-audio.mjs"]
+    environment: *narration-client
+    depends_on:
+      web:
+        condition: service_healthy
+      narration:
+        condition: service_healthy
+
+  narration:
+    image: *narration-image
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${STRONEWS_TTS_PORT:-8018}:8017"
+    environment:
+      TTS_ENABLE_HINGLISH: "1"
+      TTS_SERVICE_TOKEN: ${TTS_SERVICE_TOKEN:?Set a shared TTS_SERVICE_TOKEN}
+      TTS_CPU_THREADS: ${TTS_CPU_THREADS:-2}
+      HF_TOKEN: ${HF_TOKEN:-}
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+    volumes:
+      - narration-models:/data/models
+      - narration-audio:/data/audio
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8017/health', timeout=4))['hinglish']"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    stop_grace_period: 30s
+
+volumes:
+  narration-models:
+  narration-audio:
