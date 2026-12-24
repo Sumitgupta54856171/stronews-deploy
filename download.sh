@@ -29,3 +29,6 @@ curl -fSL \
   -o "$download_dir/cloudflared"
 sudo install -m 755 "$download_dir/cloudflared" /usr/local/bin/cloudflared
 cloudflared --version
+
+sudo dnf install -y git nano tmux
+git --version
